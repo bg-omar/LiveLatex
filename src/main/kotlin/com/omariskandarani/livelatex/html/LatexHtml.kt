@@ -274,7 +274,7 @@ object LatexHtml {
         t = convertTableEnvs(t)
         t = convertListEnvironmentsNested(t)
         t = convertDescription(t)
-        t = convertTabulars(t)
+        t = convertTabulars(t, extractTableColumnTypes(fullSourceNoComments))
         t = convertTheBibliography(t)
         t = stripAuxDirectives(t)
         return t

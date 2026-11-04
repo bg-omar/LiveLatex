@@ -371,7 +371,7 @@ internal fun plantSourceLineAnchors(s: String, absOffset: Int, everyN: Int = 1):
             "gather","gather*","multline","multline*","flalign","flalign*",
             "alignat","alignat*","bmatrix","pmatrix","vmatrix","Bmatrix","Vmatrix",
             "smallmatrix","matrix","cases","split",
-            "tabular","tabular*","array",
+            "tabular","tabular*","tabularx","array",
             "table","table*","longtable",
             "itemize","enumerate","description",
         )

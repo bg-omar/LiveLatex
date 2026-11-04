@@ -387,7 +387,7 @@ internal fun sanitizeForMathJaxProse(bodyText: String): String {
         val mathEnvs =
             "(?:equation\\*?|align\\*?|aligned\\*?|aligned|gather\\*?|multline\\*?|flalign\\*?|alignat\\*?|bmatrix|pmatrix|vmatrix|Bmatrix|Vmatrix|smallmatrix|matrix|cases|split)"
         val keepEnvs =
-            "(?:$mathEnvs|tabular|table|longtable|figure|center|tikzpicture|picture|knot|tcolorbox|thebibliography|itemize|enumerate|description|multicols)"
+            "(?:$mathEnvs|tabularx|tabular|table|longtable|figure|center|tikzpicture|picture|knot|tcolorbox|thebibliography|itemize|enumerate|description|multicols)"
 
         s = s.replace(Regex("""\\begin\{(?!$keepEnvs)\w+\}"""), "")
         s = s.replace(Regex("""\\end\{(?!$keepEnvs)\w+\}"""), "")

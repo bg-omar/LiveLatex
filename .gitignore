@@ -51,3 +51,4 @@ build-alt-sign/
 build-release/
 build-compat-check/
 build-agent/
+/.intellijPlatform/

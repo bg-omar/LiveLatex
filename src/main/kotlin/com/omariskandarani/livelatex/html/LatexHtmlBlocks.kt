@@ -1,5 +1,6 @@
 package com.omariskandarani.livelatex.html
 
+import com.intellij.openapi.diagnostic.Logger
 import java.util.LinkedHashMap
 import kotlin.text.RegexOption
 
@@ -9,7 +10,12 @@ import com.omariskandarani.livelatex.html.latexProseToHtmlWithMath
  * LaTeX block conversions (tables, figures, tcolorbox, etc.). Part of LatexHtml multi-file object.
  */
 
-internal data class ColSpec(val align: String?, val widthPct: Int?)
+internal data class ColSpec(
+    val align: String?,
+    val widthPct: Int?,
+    val widthCss: String? = null,
+    val flexibleWeight: Double? = null,
+)
 
 internal fun peelTopLevelTextWrapper(raw: String): Pair<String, String?> {
     fun peel(cmd: String, tag: String): Pair<String,String?>? {
@@ -168,22 +174,52 @@ internal fun xcolorToCss(x: String): String {
     return "#1e3a8a"
 }
 
-internal fun convertTabulars(text: String): String {
+internal fun convertTabulars(text: String, columnTypes: Map<String, String> = emptyMap()): String {
     val out = StringBuilder(text.length + 512)
+    val beginRx = Regex("""\\begin\{(tabularx|tabular)\}""")
     var i = 0
     while (true) {
-        val start = text.indexOf("\\begin{tabular}{", i)
-        if (start < 0) { out.append(text.substring(i)); break }
+        val begin = beginRx.find(text, i)
+        if (begin == null) { out.append(text.substring(i)); break }
+        val start = begin.range.first
         out.append(text.substring(i, start))
-
-        val colOpen = text.indexOf('{', start + "\\begin{tabular}".length)
+        val environment = begin.groupValues[1]
+        val isTabularx = environment == "tabularx"
+        var afterBegin = begin.range.last + 1
+        var tableWidth = "100%"
+        if (isTabularx) {
+            while (afterBegin < text.length && text[afterBegin].isWhitespace()) afterBegin++
+            val widthClose = findBalancedBrace(text, afterBegin)
+            if (widthClose < 0) {
+                out.append(begin.value)
+                i = begin.range.last + 1
+                continue
+            }
+            val widthExpr = text.substring(afterBegin + 1, widthClose)
+            tableWidth = tableDimensionToCss(widthExpr) ?: run {
+                Logger.getInstance(LatexHtml::class.java)
+                    .warn("Unsupported tabularx width '$widthExpr'; using full preview width")
+                "100%"
+            }
+            afterBegin = widthClose + 1
+        }
+        val colOpen = skipBeginEnvBracketOptions(text, afterBegin).let { afterOptions ->
+            var p = afterOptions
+            while (p < text.length && text[p].isWhitespace()) p++
+            p
+        }
         val colClose = findBalancedBrace(text, colOpen)
-        if (colOpen < 0 || colClose < 0) { out.append(text.substring(start)); break }
+        if (colClose < 0) {
+            out.append(begin.value)
+            i = begin.range.last + 1
+            continue
+        }
 
         val spec = text.substring(colOpen + 1, colClose)
-        val cols = parseColSpecBalanced(spec)
+        val cols = parseColSpecBalanced(spec, columnTypes)
 
-        val endTag = text.indexOf("\\end{tabular}", colClose + 1)
+        val endToken = "\\end{$environment}"
+        val endTag = text.indexOf(endToken, colClose + 1)
         if (endTag < 0) { out.append(text.substring(start)); break }
         var body = text.substring(colClose + 1, endTag).trim()
 
@@ -196,6 +232,7 @@ internal fun convertTabulars(text: String): String {
             .replace("\\bottomrule", "")
             .replace(Regex("""(?m)^\s*\\hline\s*$"""), "")
             .replace(Regex("""\\hline\b"""), "")
+            .replace(Regex("""\\tabularnewline\b(?:\s*\[[^\]]*])?"""), texRowBreak)
             .replace(Regex("""(?<!\\)\\\\\s*\[[^\]]*]"""), texRowBreak)
             .replace(Regex("""\\arraystretch\s*=\s*([0-9]*\.?[0-9]+)"""), "")
             .replace(Regex("""\\tabcolsep\s*=\s*([0-9]*\.?[0-9]+)"""), "")
@@ -212,7 +249,7 @@ internal fun convertTabulars(text: String): String {
             .filter { it.isNotEmpty() }
 
         val trs = rows.joinToString("") { row ->
-            val cells = row.split('&').map { it.trim() }
+            val cells = splitTableCells(row)
             var cellIdx = 0
             val tds = cols.joinToString("") { col ->
                 if (col.align == "space") {
@@ -222,7 +259,12 @@ internal fun convertTabulars(text: String): String {
                     cellIdx++
                     val style = buildString {
                         if (col.align != null) append("text-align:${col.align};")
-                        if (col.widthPct != null) append("width:${col.widthPct}%;")
+                        if (!isTabularx && col.widthPct != null) append("width:${col.widthPct}%;")
+                        if (isTabularx && col.flexibleWeight != null) {
+                            append("white-space:normal;overflow-wrap:anywhere;")
+                        } else if (isTabularx && col.widthCss == null) {
+                            append("white-space:nowrap;")
+                        }
                         append("padding:4px 8px;border:1px solid var(--border);vertical-align:top;")
                     }
                     val cellHtml = latexProseToHtmlWithMath(raw)
@@ -232,34 +274,169 @@ internal fun convertTabulars(text: String): String {
             "<tr>$tds</tr>"
         }
 
-        out.append("""<table style="border:1px solid var(--border);margin:12px 0;width:100%;">$trs</table>""")
-        i = endTag + "\\end{tabular}".length
+        val layout = if (isTabularx && cols.all { it.flexibleWeight != null || it.widthCss != null }) {
+            "table-layout:fixed;"
+        } else ""
+        val colgroup = if (isTabularx) tabularxColgroup(cols, tableWidth) else ""
+        out.append("""<table style="border:1px solid var(--border);margin:12px 0;width:$tableWidth;$layout">$colgroup$trs</table>""")
+        i = endTag + endToken.length
     }
     return out.toString()
 }
 
-internal fun parseColSpecBalanced(spec: String): List<ColSpec> {
+private fun splitTableCells(row: String): List<String> {
+    val cells = mutableListOf<String>()
+    var start = 0
+    var i = 0
+    while (i < row.length) {
+        when (row[i]) {
+            '\\' -> i++
+            '{' -> {
+                val close = findBalancedBrace(row, i)
+                if (close >= 0) i = close
+            }
+            '&' -> {
+                cells += row.substring(start, i).trim()
+                start = i + 1
+            }
+        }
+        i++
+    }
+    cells += row.substring(start).trim()
+    return cells
+}
+
+private fun tabularxColgroup(cols: List<ColSpec>, tableWidth: String): String {
+    val totalWeight = cols.sumOf { it.flexibleWeight ?: 0.0 }
+    // TeX paragraph widths refer to the surrounding line, not to the requested table width.
+    val tablePercent = tableWidth.removeSuffix("%").toDoubleOrNull().takeIf { tableWidth.endsWith("%") }
+    fun fixedWidth(col: ColSpec): String? {
+        val width = col.widthCss ?: return null
+        val percent = width.removeSuffix("%").toDoubleOrNull().takeIf { width.endsWith("%") }
+        return if (percent != null && tablePercent != null) "${percent / tablePercent * 100}%" else width
+    }
+    val fixedWidths = cols.mapNotNull { fixedWidth(it) }
+    val remaining = (listOf("100%") + fixedWidths).joinToString(" - ")
+    return cols.joinToString("", "<colgroup>", "</colgroup>") { col ->
+        val width = when {
+            col.flexibleWeight != null -> "calc(($remaining) * ${col.flexibleWeight / totalWeight})"
+            col.widthCss != null -> fixedWidth(col)
+            else -> null
+        }
+        if (width == null) "<col>" else """<col style="width:$width;">"""
+    }
+}
+
+internal fun tableDimensionToCss(expr: String): String? {
+    val compact = expr.replace(Regex("""\s+"""), "")
+    val relative = Regex("""([0-9]*\.?[0-9]+)?\\(?:linewidth|textwidth|columnwidth|hsize)""")
+        .matchEntire(compact)
+    if (relative != null) {
+        val factor = relative.groupValues[1].ifEmpty { "1" }.toDoubleOrNull() ?: return null
+        val percent = factor * 100
+        if (!percent.isFinite() || percent <= 0) return null
+        return "$percent%"
+    }
+    val absolute = Regex("""([0-9]*\.?[0-9]+)(pt|pc|in|cm|mm|em|ex)""").matchEntire(compact)
+        ?: return null
+    val amount = absolute.groupValues[1].toDoubleOrNull() ?: return null
+    return if (amount.isFinite() && amount > 0) compact else null
+}
+
+internal fun extractTableColumnTypes(source: String): Map<String, String> {
+    val types = linkedMapOf<String, String>()
+    val rx = Regex("""\\(?:new|renew)columntype\s*\{([^{}])\}\s*(?:\[\s*0\s*]\s*)?\{""")
+    for (match in rx.findAll(source)) {
+        val open = match.range.last
+        val close = findBalancedBrace(source, open)
+        if (close >= 0) types[match.groupValues[1]] = source.substring(open + 1, close)
+    }
+    return types
+}
+
+internal fun parseColSpecBalanced(
+    spec: String,
+    columnTypes: Map<String, String> = emptyMap(),
+): List<ColSpec> = parseTableColumns(spec, columnTypes, emptySet())
+
+private fun parseTableColumns(
+    spec: String,
+    columnTypes: Map<String, String>,
+    expanding: Set<String>,
+): List<ColSpec> {
     val cols = mutableListOf<ColSpec>()
     var i = 0
+    var prefix = ""
     fun skipGroup(openAt: Int): Int = findBalancedBrace(spec, openAt).coerceAtLeast(openAt)
+    fun nextNonWhitespace(from: Int): Int {
+        var p = from
+        while (p < spec.length && spec[p].isWhitespace()) p++
+        return p
+    }
     while (i < spec.length) {
+        val alias = spec[i].toString()
+        if (alias in columnTypes && alias !in expanding) {
+            cols += parseTableColumns(prefix + columnTypes.getValue(alias), columnTypes, expanding + alias)
+            prefix = ""
+            i++
+            continue
+        }
         when (spec[i]) {
-            'l' -> { cols += ColSpec("left", null);  i++ }
-            'c' -> { cols += ColSpec("center", null); i++ }
-            'r' -> { cols += ColSpec("right", null);  i++ }
-            'p' -> {
-                val o = spec.indexOf('{', i + 1)
-                if (o > 0) {
+            'l' -> { cols += ColSpec("left", null); prefix = ""; i++ }
+            'c' -> { cols += ColSpec("center", null); prefix = ""; i++ }
+            'r' -> { cols += ColSpec("right", null); prefix = ""; i++ }
+            'X' -> {
+                val align = Regex("""\\(raggedright|raggedleft|centering)\b""").findAll(prefix).lastOrNull()
+                    ?.groupValues?.get(1)
+                val weight = Regex("""\\hsize\s*=\s*([0-9]*\.?[0-9]+)\s*\\hsize""")
+                    .find(prefix)?.groupValues?.get(1)?.toDoubleOrNull()
+                    ?.takeIf { it.isFinite() && it > 0 } ?: 1.0
+                cols += ColSpec(
+                    when (align) {
+                        "raggedright" -> "left"
+                        "raggedleft" -> "right"
+                        "centering" -> "center"
+                        else -> "justify"
+                    },
+                    null,
+                    flexibleWeight = weight,
+                )
+                prefix = ""
+                i++
+            }
+            'p', 'm', 'b' -> {
+                val o = nextNonWhitespace(i + 1)
+                if (o < spec.length && spec[o] == '{') {
                     val c = findBalancedBrace(spec, o)
                     val widthExpr = if (c > o) spec.substring(o + 1, c) else ""
-                    cols += ColSpec("left", linewidthToPercent(widthExpr))
+                    cols += ColSpec("left", linewidthToPercent(widthExpr), tableDimensionToCss(widthExpr))
                     i = if (c > o) c + 1 else i + 1
                 } else i++
+                prefix = ""
             }
             '|', ' ' -> i++
-            '@', '!' , '>' -> {
-                val o = spec.indexOf('{', i + 1)
-                i = if (o > 0) skipGroup(o) + 1 else i + 1
+            '{' -> i = skipGroup(i) + 1
+            '@', '!', '>', '<' -> {
+                val modifier = spec[i]
+                val o = nextNonWhitespace(i + 1)
+                if (o < spec.length && spec[o] == '{') {
+                    val close = skipGroup(o)
+                    if (modifier == '>') prefix += spec.substring(i, close + 1)
+                    i = close + 1
+                } else i++
+            }
+            '*' -> {
+                val countOpen = nextNonWhitespace(i + 1)
+                val countClose = findBalancedBrace(spec, countOpen)
+                val groupOpen = if (countClose >= 0) nextNonWhitespace(countClose + 1) else -1
+                val groupClose = findBalancedBrace(spec, groupOpen)
+                val count = if (countClose >= 0) spec.substring(countOpen + 1, countClose).trim().toIntOrNull() else null
+                if (count != null && count >= 0 && groupClose >= 0) {
+                    val repeated = parseTableColumns(spec.substring(groupOpen + 1, groupClose), columnTypes, expanding)
+                    repeat(count) { cols += repeated }
+                    i = groupClose + 1
+                } else i++
+                prefix = ""
             }
             else -> i++
         }
@@ -342,7 +519,7 @@ internal fun convertTableEnvs(s: String): String {
         }
         val labelMatch = Regex("""\\label\{([^}]*)\}""").find(body)
         val labelId = labelMatch?.groupValues?.getOrNull(1)?.trim()
-        body = body.replace(Regex("""\\centering"""), "")
+        body = body.replace(Regex("""(?m)^\s*\\centering\b"""), "")
             .replace(Regex("""\\label\{[^}]*\}"""), "")
         val idAttr = if (labelId != null) """ id="$labelId" """ else " "
         """<figure style="margin:14px 0;"$idAttr>$body$captionHtml</figure>"""

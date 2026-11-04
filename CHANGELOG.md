@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- HTML preview for `tabularx`: target table widths, wrapping `X` columns,
+  mixed fixed/flexible columns, alignment and width modifiers, repeated column
+  specs, and non-parameterized column aliases.
+
 ## 0.0.10 - 2026-07-24
 
 ### Added

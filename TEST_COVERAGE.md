@@ -36,8 +36,12 @@ Legend: [x] covered · [~] partial · [ ] none (before this effort)
 
 ## LatexHtmlBlocks.kt (tables / figures / boxes)
 - [x] `findBalancedBraceAllowMath` — `LatexHtmlBlocksTest`
-- [x] `convertTabulars` — `LatexHtmlBlocksTest`
-- [x] `parseColSpecBalanced` — `LatexHtmlBlocksTest`
+- [x] `convertTabulars` — `LatexHtmlBlocksTest`, `TabularxPreviewTest` (target
+  widths, wrapping/weighted `X` columns, mixed columns, optional position,
+  escaped ampersands, row separators, malformed headers, and full pipeline)
+- [x] `parseColSpecBalanced` — `LatexHtmlBlocksTest`, `TabularxPreviewTest`
+  (alignment modifiers, repetitions, and non-parameterized aliases)
+- [x] `tableDimensionToCss`, `extractTableColumnTypes` — `TabularxPreviewTest`
 - [x] `convertTableEnvs` — `LatexHtmlBlocksTest`
 - [x] `convertLongtablesToTables` — `LatexHtmlBlocksTest`
 - [x] `convertFigureEnvs` — `LatexHtmlBlocksTest`
