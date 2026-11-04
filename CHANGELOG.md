@@ -6,7 +6,13 @@
 
 - HTML preview for `tabularx`: target table widths, wrapping `X` columns,
   mixed fixed/flexible columns, alignment and width modifiers, repeated column
-  specs, and non-parameterized column aliases.
+  specs, and column aliases.
+
+### Fixed
+
+- Preview tables using parameterized custom columns and header/footer helpers
+  from local document classes/packages. Chapter-only previews fall back to plain
+  columns and rows rather than dropping unresolved table content.
 
 ## 0.0.10 - 2026-07-24
 

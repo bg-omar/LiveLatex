@@ -6,8 +6,34 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 class TabularxPreviewTest {
+    private val customTable = """
+        \begin{table}[H]
+        \centering
+        \caption{Custom column mapping}
+        \label{tab:custom_mapping}
+        \begin{customtableformat}
+        \begin{tabularx}{\textwidth}{@{}C{0.05\textwidth}B{0.20\textwidth}Y L{0.23\textwidth} C{0.10\textwidth}@{}}
+        \customtableheader{\textbf{No.} & \textbf{Name} & \textbf{Meaning} & \textbf{Field} & \textbf{Type}}
+        1 & Created & Creation date & \texttt{DATA-CREATED} & DATS \\
+        2 & Reference & External reference & \texttt{DATA-REF} & CHAR 20 \\
+        \customtablefooter
+        \end{tabularx}
+        \end{customtableformat}
+        \end{table}
+    """.trimIndent()
+
+    private val customDefinitions = """
+        \newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+        \newcolumntype{B}[1]{>{\bfseries\raggedright\arraybackslash}p{#1}}
+        \newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+        \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+        \newcommand{\customtableheader}[1]{\toprule\rowcolor{orange!30}[0pt][0pt]#1\\\midrule}
+        \newcommand{\customtablefooter}{\bottomrule}
+    """.trimIndent()
+
     @After
     fun tearDown() {
         currentBaseDir = null
@@ -108,6 +134,106 @@ class TabularxPreviewTest {
         )
         assertEquals(3, Regex("<td ").findAll(html).count())
         assertTrue(html.contains(">Two</td>"))
+    }
+
+    @Test
+    fun parameterizedColumnAliases_preserveWidthsAndAlignment() {
+        val types = extractTableColumnTypes(customDefinitions)
+        val cols = parseColSpecBalanced(
+            """@{}C{0.05\textwidth}B{0.20\textwidth}Y L{0.23\textwidth}C{0.10\textwidth}@{}""", types
+        )
+        assertEquals(5, cols.size)
+        assertEquals(listOf("center", "left", "left", "left", "center"), cols.map { it.align })
+        assertEquals(listOf("5.0%", "20.0%", null, "23.0%", "10.0%"), cols.map { it.widthCss })
+        assertEquals(1.0, cols[2].flexibleWeight)
+    }
+
+    @Test
+    fun parameterizedAliases_canUseMultipleArgumentsAndOtherAliases() {
+        val types = extractTableColumnTypes(
+            """
+                \newcolumntype{P}[2]{>{#1}p{#2}}
+                \newcolumntype{C}[1]{P{\centering\arraybackslash}{#1}}
+                \renewcolumntype{Y}{X}
+            """.trimIndent()
+        )
+        val cols = parseColSpecBalanced("""C{2cm}Y""", types)
+        assertEquals(2, cols.size)
+        assertEquals("center", cols[0].align)
+        assertEquals("2cm", cols[0].widthCss)
+        assertEquals(1.0, cols[1].flexibleWeight)
+    }
+
+    @Test
+    fun unknownColumnsAndHeaderHelpers_stillShowEveryCell() {
+        val html = LatexHtml.wrap(customTable)
+        assertCustomTableContent(html)
+        assertTrue(html.contains("width:5.0%;"))
+        assertFalse(html.contains("\\customtableheader"))
+        assertFalse(html.contains("\\customtablefooter"))
+    }
+
+    @Test
+    fun tableMacrosAndParameterizedAliases_workFromPreamble() {
+        val html = LatexHtml.wrap("$customDefinitions\n\\begin{document}\n$customTable\n\\end{document}")
+        assertCustomTableContent(html)
+        val table = Regex("""<table\b.*?</table>""", RegexOption.DOT_MATCHES_ALL).find(html)!!.value
+        assertTrue(table.contains("text-align:center;"))
+        assertFalse(table.contains("\\rowcolor"))
+        assertFalse(table.contains("\\customtableheader"))
+        assertFalse(table.contains("\\customtablefooter"))
+    }
+
+    @Test
+    fun localClassAndPackageDefinitions_areLoadedWithoutChangingSourceMaps() {
+        val directory = Files.createTempDirectory("ll-table-class").toFile()
+        try {
+            directory.resolve("base.cls").writeText("\\RequirePackage{columns}\n$customDefinitions")
+            directory.resolve("columns.sty").writeText("""\newcolumntype{Z}[1]{p{#1}}""")
+            directory.resolve("wrapper.cls").writeText("""\LoadClass{base}""")
+            directory.resolve("chapter.tex").writeText(customTable)
+            val source = "\\documentclass{wrapper}\n\\begin{document}\n\\input{chapter}\n\\end{document}"
+            val html = LatexHtml.wrapWithInputs(source, directory.resolve("main.tex").absolutePath)
+            assertCustomTableContent(html)
+            val table = Regex("""<table\b.*?</table>""", RegexOption.DOT_MATCHES_ALL).find(html)!!.value
+            assertTrue(table.contains("text-align:center;"))
+            assertFalse(table.contains("\\rowcolor"))
+            assertEquals(source.length + 1, lastCharOrigToMerged.size)
+            val definitions = collectLocalTableDefinitions(source, directory.absolutePath)
+            assertTrue(extractTableColumnTypes(definitions).containsKey("Z"))
+        } finally {
+            directory.listFiles()?.forEach { it.delete() }
+            directory.delete()
+        }
+    }
+
+    @Test
+    fun unknownSpecsAndExtraCells_areNotSilentlyDiscarded() {
+        val html = convertTabulars(
+            """\begin{tabularx}{\linewidth}{Q{2cm}}One & Two & Three\\Four & Five & Six\end{tabularx}"""
+        )
+        assertEquals(6, Regex("<td ").findAll(html).count())
+        assertTrue(html.contains(">Three</td>"))
+        assertTrue(html.contains(">Six</td>"))
+    }
+
+    @Test
+    fun recursiveColumnAliases_fallBackWithoutLooping() {
+        val types = extractTableColumnTypes("""\newcolumntype{Y}{Z}\newcolumntype{Z}{Y}""")
+        val html = convertTabulars("""\begin{tabularx}{\linewidth}{Y}Visible\end{tabularx}""", types)
+        assertTrue(html.contains(">Visible</td>"))
+    }
+
+    private fun assertCustomTableContent(html: String) {
+        val table = Regex("""<table\b.*?</table>""", RegexOption.DOT_MATCHES_ALL).find(html)!!.value
+        assertEquals(table, 3, Regex("<tr>").findAll(table).count())
+        assertEquals(table, 15, Regex("<td ").findAll(table).count())
+        assertTrue(table.contains("No."))
+        assertTrue(table.contains("CHAR 20"))
+        assertTrue(table.contains("DATA-CREATED"))
+        assertTrue(table.contains("<strong>"))
+        assertTrue(html.contains("""id="tab:custom_mapping""""))
+        assertFalse(table.contains("%%LLA{"))
     }
 
     @Test

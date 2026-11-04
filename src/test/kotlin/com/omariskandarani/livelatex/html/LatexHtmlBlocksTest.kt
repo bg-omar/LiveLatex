@@ -58,10 +58,10 @@ class LatexHtmlBlocksTest {
 
     @Test
     fun parseColSpecBalanced_prefixGroupAndTextwidthYieldsNullWidth() {
-        // NOTE: '>{...}' prefix group is skipped; \textwidth is NOT recognized by linewidthToPercent -> null.
+        // Legacy widthPct remains linewidth-only; widthCss now handles textwidth for tabularx.
         val cols = parseColSpecBalanced("""@{}>{\raggedleft\arraybackslash}p{0.21\textwidth}@{}""")
         assertEquals(1, cols.size)
-        assertEquals("left", cols[0].align)
+        assertEquals("right", cols[0].align)
         assertNull(cols[0].widthPct)
     }
 

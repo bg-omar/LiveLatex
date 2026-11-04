@@ -274,7 +274,10 @@ object LatexHtml {
         t = convertTableEnvs(t)
         t = convertListEnvironmentsNested(t)
         t = convertDescription(t)
-        t = convertTabulars(t, extractTableColumnTypes(fullSourceNoComments))
+        val tableDefinitions = if (t.contains("\\begin{tabular")) {
+            collectLocalTableDefinitions(fullSourceNoComments, currentBaseDir)
+        } else fullSourceNoComments
+        t = convertTabulars(t, extractTableColumnTypes(tableDefinitions), extractNewcommands(tableDefinitions))
         t = convertTheBibliography(t)
         t = stripAuxDirectives(t)
         return t

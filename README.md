@@ -64,9 +64,24 @@ Example & A longer description wraps in this column. & More text here. \\
 
 Preview support includes mixed `l`/`c`/`r`, fixed-width paragraph and `X` columns,
 `>{\raggedright\arraybackslash}X` (also `\raggedleft` and `\centering`),
-`\hsize` weight modifiers, repeated specs such as `*{2}{X}`, and non-parameterized
-`\newcolumntype`/`\renewcolumntype` aliases. The optional `[t]`/`[b]` position
+`\hsize` weight modifiers, repeated specs such as `*{2}{X}`, and
+`\newcolumntype`/`\renewcolumntype` aliases, including parameterized columns such
+as `\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}`.
+The optional `[t]`/`[b]` position
 argument is accepted. Tables also work inside `table` and `center` environments.
+
+When previewing a document, table definitions are also read from explicitly
+referenced local `.cls`, `.sty`, and input files, including inherited classes.
+Row-producing helpers defined with `\newcommand` are expanded for table preview;
+custom row colors and rules are simplified. These definitions are not inserted
+into the source text or its navigation maps.
+
+When previewing a chapter without its preamble, unresolved column types still
+produce plain columns (a braced width is used when recognizable). Unknown
+single-argument row helpers containing `&` are displayed as a row, and unresolved
+standalone table commands are omitted. Additional cells are retained even if the
+column spec could not be fully resolved. These fallbacks log warnings and favor
+readable content over matching custom styling.
 
 Widths can use `\linewidth`, `\textwidth`, `\columnwidth`, or `\hsize`, optionally
 with a numeric factor, or explicit `pt`, `pc`, `in`, `cm`, `mm`, `em`, or `ex`

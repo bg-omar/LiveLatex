@@ -174,7 +174,11 @@ internal fun xcolorToCss(x: String): String {
     return "#1e3a8a"
 }
 
-internal fun convertTabulars(text: String, columnTypes: Map<String, String> = emptyMap()): String {
+internal fun convertTabulars(
+    text: String,
+    columnTypes: Map<String, Macro> = emptyMap(),
+    tableMacros: Map<String, Macro> = emptyMap(),
+): String {
     val out = StringBuilder(text.length + 512)
     val beginRx = Regex("""\\begin\{(tabularx|tabular)\}""")
     var i = 0
@@ -216,12 +220,12 @@ internal fun convertTabulars(text: String, columnTypes: Map<String, String> = em
         }
 
         val spec = text.substring(colOpen + 1, colClose)
-        val cols = parseColSpecBalanced(spec, columnTypes)
+        var cols = parseColSpecBalanced(spec, columnTypes)
 
         val endToken = "\\end{$environment}"
         val endTag = text.indexOf(endToken, colClose + 1)
         if (endTag < 0) { out.append(text.substring(start)); break }
-        var body = text.substring(colClose + 1, endTag).trim()
+        var body = expandTableRowMacros(text.substring(colClose + 1, endTag).trim(), tableMacros)
 
         // Use lambda replacements for TeX `\\` — Matcher treats `\` specially in string replacements,
         // so a plain `"\\\\"` insert would only emit one backslash and glue `\\$` into a fake `\$`.
@@ -232,6 +236,8 @@ internal fun convertTabulars(text: String, columnTypes: Map<String, String> = em
             .replace("\\bottomrule", "")
             .replace(Regex("""(?m)^\s*\\hline\s*$"""), "")
             .replace(Regex("""\\hline\b"""), "")
+            .replace(Regex("""\\rowcolor(?:\[[^\]]*])?\s*\{[^}]*}(?:\s*\[[^\]]*]){0,2}"""), "")
+            .replace(Regex("""\\(?:cline|cmidrule)(?:\([^)]*\))?\s*\{[^}]*}"""), "")
             .replace(Regex("""\\tabularnewline\b(?:\s*\[[^\]]*])?"""), texRowBreak)
             .replace(Regex("""(?<!\\)\\\\\s*\[[^\]]*]"""), texRowBreak)
             .replace(Regex("""\\arraystretch\s*=\s*([0-9]*\.?[0-9]+)"""), "")
@@ -246,10 +252,24 @@ internal fun convertTabulars(text: String, columnTypes: Map<String, String> = em
         body = body.replace(Regex("""(?<!\\)\\\\\s*(?=\${'$'})""")) { "\\\\\n" }
         val rows = Regex("""(?<!\\)\\\\\s*""").split(body)
             .map { it.trim() }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && !it.matches(Regex("""[\s{}]*""")) }
+            .filter { row ->
+                if (row.matches(Regex("""\\[A-Za-z@]+"""))) {
+                    Logger.getInstance(LatexHtml::class.java)
+                        .warn("Ignoring unresolved standalone table command '$row'")
+                    false
+                } else true
+            }
 
-        val trs = rows.joinToString("") { row ->
-            val cells = splitTableCells(row)
+        val cellRows = rows.map(::splitTableCells)
+        val columnCount = maxOf(cols.size, cellRows.maxOfOrNull { it.size } ?: 0)
+        if (columnCount > cols.size) {
+            Logger.getInstance(LatexHtml::class.java)
+                .warn("Table has $columnCount cells but ${cols.size} columns; adding preview columns to preserve content")
+            cols = cols + List(columnCount - cols.size) { ColSpec("left", null, flexibleWeight = 1.0) }
+        }
+
+        val trs = cellRows.joinToString("") { cells ->
             var cellIdx = 0
             val tds = cols.joinToString("") { col ->
                 if (col.align == "space") {
@@ -343,25 +363,28 @@ internal fun tableDimensionToCss(expr: String): String? {
     return if (amount.isFinite() && amount > 0) compact else null
 }
 
-internal fun extractTableColumnTypes(source: String): Map<String, String> {
-    val types = linkedMapOf<String, String>()
-    val rx = Regex("""\\(?:new|renew)columntype\s*\{([^{}])\}\s*(?:\[\s*0\s*]\s*)?\{""")
+internal fun extractTableColumnTypes(source: String): Map<String, Macro> {
+    val types = linkedMapOf<String, Macro>()
+    val rx = Regex("""\\(?:new|renew)columntype\s*\{([^{}])\}\s*(?:\[\s*([0-9])\s*]\s*)?\{""")
     for (match in rx.findAll(source)) {
         val open = match.range.last
         val close = findBalancedBrace(source, open)
-        if (close >= 0) types[match.groupValues[1]] = source.substring(open + 1, close)
+        if (close >= 0) types[match.groupValues[1]] = Macro(
+            source.substring(open + 1, close),
+            match.groupValues[2].toIntOrNull() ?: 0,
+        )
     }
     return types
 }
 
 internal fun parseColSpecBalanced(
     spec: String,
-    columnTypes: Map<String, String> = emptyMap(),
+    columnTypes: Map<String, Macro> = emptyMap(),
 ): List<ColSpec> = parseTableColumns(spec, columnTypes, emptySet())
 
 private fun parseTableColumns(
     spec: String,
-    columnTypes: Map<String, String>,
+    columnTypes: Map<String, Macro>,
     expanding: Set<String>,
 ): List<ColSpec> {
     val cols = mutableListOf<ColSpec>()
@@ -373,12 +396,28 @@ private fun parseTableColumns(
         while (p < spec.length && spec[p].isWhitespace()) p++
         return p
     }
+    fun prefixAlignment(default: String): String =
+        when (Regex("""\\(raggedright|raggedleft|centering)\b""").findAll(prefix).lastOrNull()?.groupValues?.get(1)) {
+            "raggedright" -> "left"
+            "raggedleft" -> "right"
+            "centering" -> "center"
+            else -> default
+        }
     while (i < spec.length) {
         val alias = spec[i].toString()
         if (alias in columnTypes && alias !in expanding) {
-            cols += parseTableColumns(prefix + columnTypes.getValue(alias), columnTypes, expanding + alias)
+            val macro = columnTypes.getValue(alias)
+            val arguments = readTableMacroArguments(spec, i + 1, macro.nargs)
+            if (arguments != null) {
+                val replacement = substituteTableMacroArguments(macro.def, arguments.first)
+                cols += parseTableColumns(prefix + replacement, columnTypes, expanding + alias)
+                i = arguments.second
+            } else {
+                Logger.getInstance(LatexHtml::class.java).warn("Missing arguments for table column '$alias'")
+                cols += ColSpec("left", null, flexibleWeight = 1.0)
+                i++
+            }
             prefix = ""
-            i++
             continue
         }
         when (spec[i]) {
@@ -386,18 +425,11 @@ private fun parseTableColumns(
             'c' -> { cols += ColSpec("center", null); prefix = ""; i++ }
             'r' -> { cols += ColSpec("right", null); prefix = ""; i++ }
             'X' -> {
-                val align = Regex("""\\(raggedright|raggedleft|centering)\b""").findAll(prefix).lastOrNull()
-                    ?.groupValues?.get(1)
                 val weight = Regex("""\\hsize\s*=\s*([0-9]*\.?[0-9]+)\s*\\hsize""")
                     .find(prefix)?.groupValues?.get(1)?.toDoubleOrNull()
                     ?.takeIf { it.isFinite() && it > 0 } ?: 1.0
                 cols += ColSpec(
-                    when (align) {
-                        "raggedright" -> "left"
-                        "raggedleft" -> "right"
-                        "centering" -> "center"
-                        else -> "justify"
-                    },
+                    prefixAlignment("justify"),
                     null,
                     flexibleWeight = weight,
                 )
@@ -409,7 +441,7 @@ private fun parseTableColumns(
                 if (o < spec.length && spec[o] == '{') {
                     val c = findBalancedBrace(spec, o)
                     val widthExpr = if (c > o) spec.substring(o + 1, c) else ""
-                    cols += ColSpec("left", linewidthToPercent(widthExpr), tableDimensionToCss(widthExpr))
+                    cols += ColSpec(prefixAlignment("left"), linewidthToPercent(widthExpr), tableDimensionToCss(widthExpr))
                     i = if (c > o) c + 1 else i + 1
                 } else i++
                 prefix = ""
@@ -438,7 +470,20 @@ private fun parseTableColumns(
                 } else i++
                 prefix = ""
             }
-            else -> i++
+            else -> {
+                if (spec[i].isLetter()) {
+                    val argument = readTableMacroArguments(spec, i + 1, 1)
+                    val width = argument?.first?.singleOrNull()?.let(::tableDimensionToCss)
+                    Logger.getInstance(LatexHtml::class.java)
+                        .warn("Unresolved table column '$alias'; using a plain preview column")
+                    cols += ColSpec(
+                        prefixAlignment("left"), null, width,
+                        flexibleWeight = if (width == null) 1.0 else null,
+                    )
+                    i = argument?.second ?: (i + 1)
+                    prefix = ""
+                } else i++
+            }
         }
     }
     return cols
