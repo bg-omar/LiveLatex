@@ -6,11 +6,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.util.regex.Pattern
 
 class TikzRendererTest {
+
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
 
     @Before
     fun setup() {
@@ -486,29 +492,39 @@ class TikzRendererTest {
     }
 
     @Test
-    fun compositeTubeFixture_compilesWhenPdflatexAvailable() {
+    fun compositeTubeFixture_compilesWhenToolchainAvailable() {
         val fixture = File("src/test/resources/probe-fixtures/composite_tube.tex")
         org.junit.Assume.assumeTrue(fixture.isFile)
-        org.junit.Assume.assumeTrue(pdflatexAvailable())
+        org.junit.Assume.assumeTrue("pdflatex is required", commandAvailable("pdflatex", "--version"))
+        for (texFile in listOf("article.cls", "tikz.sty", "xcolor.sty")) {
+            org.junit.Assume.assumeTrue("$texFile is required", commandAvailable("kpsewhich", texFile))
+        }
+        org.junit.Assume.assumeTrue(
+            "A PDF-to-SVG/PNG converter is required",
+            listOf("dvisvgm", "pdf2svg", "pdftoppm", "magick", "convert")
+                .any { commandAvailable(if (File.separatorChar == '\\') "where" else "which", it) },
+        )
+        TikzRenderer.pluginCacheRoot = temporaryFolder.newFolder("tikz-cache").absolutePath
         val body = fixture.readText(Charsets.UTF_8)
         val src = """
             \documentclass{article}
             \usepackage{tikz}
-            \usetikzlibrary{hobby,topaths}
             \usepackage{xcolor}
             \begin{document}
             $body
             \end{document}
         """.trimIndent()
         val out = LatexHtmlTikz.renderTexToSvg(src, "composite-tube-probe")
-        assertNotNull("composite tube TikZ should compile to SVG when pdflatex is available", out)
+        assertNotNull("composite tube TikZ should compile to an image when its toolchain is available", out)
         assertTrue(out!!.exists())
+        assertTrue("rendered image must not be empty", out.length() > 0)
     }
 
-    private fun pdflatexAvailable(): Boolean = try {
-        val p = ProcessBuilder("pdflatex", "--version").redirectErrorStream(true).start()
+    private fun commandAvailable(vararg command: String): Boolean = try {
+        val p = ProcessBuilder(*command).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().use { it.readText() }
         p.waitFor() == 0
-    } catch (_: Exception) {
+    } catch (_: IOException) {
         false
     }
 }

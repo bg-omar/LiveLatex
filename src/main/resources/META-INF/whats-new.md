@@ -1,20 +1,14 @@
-## 0.0.10
+## 0.0.11
 
-Thank you for supporting LiveLatex — a few upgrades so writing stays closer to the editor 🎉
+Thank you for supporting LiveLatex — a better preview for complex tables 🎉
 
-### New 💪
-- **LaTeX Preview** toggle (**Ctrl+Alt+P**) and a tidier editor menu
-- Wider sections combo with indent + level filters
-- Simpler **Generate Table** wizard
-- TikZ: toolbar extras, `\resizebox` export, **Load Last**, help overlay, undo/redo
-- `\url{...}` links in the HTML preview
+### Added 💪
+- HTML preview for `tabularx`, including target table widths and wrapping `X` columns
+- Mixed fixed/flexible columns, alignment and width modifiers, repeated column specs, and column aliases
 
 ### Fixed 🪲
-- **Insert Reference** no longer freezes the UI
-- Preview no longer auto-scrolls the editor
-
-### Tidying 👌
-- **Refresh** clears the document cache (duplicate Options entry removed)
+- Preview tables using parameterized custom columns and header/footer helpers from local document classes/packages
+- Chapter-only previews fall back to plain columns and rows rather than dropping unresolved table content
 
 ## 0.0.9
 
