@@ -8,8 +8,6 @@ interface Injected {
 val injected = project.objects.newInstance<Injected>()
 fun properties(key: String) = providers.gradleProperty(key)
 
-val pluginVersion: String by project
-
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "2.3.20"

@@ -141,7 +141,7 @@ class LatexHtmlPipelineTest {
     fun parseColSpecBalanced_prefixGreaterThanNotConfusedWithMath() {
         val cols = parseColSpecBalanced("""@{}>{\raggedleft\arraybackslash}p{0.21\textwidth}@{}l""")
         assertEquals(2, cols.size)
-        assertEquals("left", cols[0].align)
+        assertEquals("right", cols[0].align)
         assertEquals("left", cols[1].align)
     }
 

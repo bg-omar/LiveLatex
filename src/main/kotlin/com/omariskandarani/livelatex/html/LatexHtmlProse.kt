@@ -402,6 +402,19 @@ internal fun indexOfDisplayMathOpenBracket(s: String, from: Int): Int {
  * Convert LaTeX prose to HTML, preserving math regions ($...$, \[...\], \(...\)).
  */
 internal fun latexProseToHtmlWithMath(s: String): String {
+    // Wrappers such as center must not format column declarations or row separators before table conversion.
+    val tableStart = s.indexOf("\\begin{tabularx}")
+    if (tableStart >= 0) {
+        val endToken = "\\end{tabularx}"
+        val tableEnd = s.indexOf(endToken, tableStart)
+        if (tableEnd >= 0) {
+            val afterTable = tableEnd + endToken.length
+            return latexProseToHtmlWithMath(s.substring(0, tableStart)) +
+                s.substring(tableStart, afterTable) +
+                latexProseToHtmlWithMath(s.substring(afterTable))
+        }
+    }
+
     fun tryWrap(cmd: String, openIdx: Int): String? {
         if (!s.regionMatches(openIdx, "\\$cmd", 0, cmd.length + 1)) return null
         var j = openIdx + cmd.length + 1
@@ -522,6 +535,7 @@ internal fun formatInlineProseNonMath(s0: String): String {
         t = t.replace(Regex("""\\centering\b"""), "")
         t = t.replace(Regex("""\\raggedright\b"""), "")
         t = t.replace(Regex("""\\raggedleft\b"""), "")
+        t = t.replace(Regex("""\\arraybackslash\b"""), "")
         t = t.replace(Regex("""\\bfseries\b"""), "")
         t = t.replace(Regex("""\\mdseries\b"""), "")
         t = t.replace(Regex("""\\upshape\b"""), "")

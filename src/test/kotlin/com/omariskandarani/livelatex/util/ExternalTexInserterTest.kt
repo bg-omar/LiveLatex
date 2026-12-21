@@ -2,7 +2,9 @@ package com.omariskandarani.livelatex.util
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Paths
 
 class ExternalTexInserterTest {
@@ -31,6 +33,7 @@ class ExternalTexInserterTest {
 
     @Test
     fun relativePath_windowsBackslashesNormalized() {
+        assumeTrue("Windows paths require the Windows filesystem provider", File.separatorChar == '\\')
         val editor = Paths.get("C:\\project\\main\\chapter.tex")
         val source = Paths.get("C:\\project\\andere\\latex.tex")
         val rel = ExternalTexInserter.relativePath(editor, source)
@@ -40,8 +43,16 @@ class ExternalTexInserterTest {
 
     @Test
     fun relativePath_differentRootsReturnsNull() {
+        assumeTrue("Drive roots require the Windows filesystem provider", File.separatorChar == '\\')
         val editor = Paths.get("C:\\project\\main.tex")
         val source = Paths.get("D:\\other\\file.tex")
+        assertNull(ExternalTexInserter.relativePath(editor, source))
+    }
+
+    @Test
+    fun relativePath_absoluteAndRelativePathsReturnNull() {
+        val editor = Paths.get("project", "main.tex").toAbsolutePath()
+        val source = Paths.get("other", "file.tex")
         assertNull(ExternalTexInserter.relativePath(editor, source))
     }
 

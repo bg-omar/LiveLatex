@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.0.11
+
+### Added
+
+- HTML preview for `tabularx`: target table widths, wrapping `X` columns,
+  mixed fixed/flexible columns, alignment and width modifiers, repeated column
+  specs, and column aliases.
+
+### Fixed
+
+- Cross-platform test execution: Windows drive-path tests run only on Windows,
+  and the composite-tube rendering test checks its external toolchain without
+  requiring the unused TikZ `hobby` library.
+- Removed an unused Gradle property delegate deprecated ahead of Gradle 10.
+- Preview tables using parameterized custom columns and header/footer helpers
+  from local document classes/packages. Chapter-only previews fall back to plain
+  columns and rows rather than dropping unresolved table content.
 
 ## 0.0.10 - 2026-07-24
 
